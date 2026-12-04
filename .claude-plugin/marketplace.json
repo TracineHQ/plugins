@@ -23,7 +23,9 @@
       "homepage": "https://github.com/TracineHQ/guard",
       "source": {
         "source": "url",
-        "url": "https://github.com/TracineHQ/guard.git"
+        "url": "https://github.com/TracineHQ/guard.git",
+        "ref": "v1.5.0",
+        "sha": "aa18d9bf1d5f98b65ca30f85c96f78dff6c7480c"
       }
     },
     {
@@ -38,7 +40,9 @@
       "homepage": "https://github.com/TracineHQ/convo",
       "source": {
         "source": "url",
-        "url": "https://github.com/TracineHQ/convo.git"
+        "url": "https://github.com/TracineHQ/convo.git",
+        "ref": "v2.1.1",
+        "sha": "625e0c28095602824a5a446d02f0d2619e57c79d"
       }
     },
     {
@@ -53,7 +57,9 @@
       "homepage": "https://github.com/TracineHQ/eval-kit",
       "source": {
         "source": "url",
-        "url": "https://github.com/TracineHQ/eval-kit.git"
+        "url": "https://github.com/TracineHQ/eval-kit.git",
+        "ref": "v0.3.0",
+        "sha": "e3c46ff84b828ac1077d16f21fcd5bac3ec36491"
       }
     }
   ]

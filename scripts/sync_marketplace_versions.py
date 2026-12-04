@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 TracineHQ contributors
-"""Sync plugin ``version`` fields in marketplace.json to each source repo's latest release tag.
+"""Sync marketplace versions and source pins to published release tags.
 
 For every entry in ``plugins[]``, derive the GitHub ``owner/repo`` from the
 ``source.url`` (preferred) or ``homepage`` field, query the GitHub REST API
-for the latest published release, strip the leading ``v`` if present, and
-write back if the manifest's recorded ``version`` differs.
+for the latest published release, then resolve its tag to a commit. A
+dispatch can instead specify one plugin and version explicitly.
 
 Stdlib-only by design -- this is operational tooling, not application code,
-and pulling a third-party HTTP client in just for two endpoints would be
+and pulling a third-party HTTP client in just for these endpoints would be
 deadweight surface area. Reads ``GITHUB_TOKEN`` from the env to authenticate
-(avoids the 60-req/hour unauthenticated rate limit). Exits non-zero only on
-network or schema errors; "no drift" is a successful no-op.
+(avoids the 60-req/hour unauthenticated rate limit). Resolution failures are
+fatal and leave the manifest untouched; "no drift" is a successful no-op.
 
 Usage:
     python3 scripts/sync_marketplace_versions.py [--dry-run]
+    python3 scripts/sync_marketplace_versions.py --plugin guard --version 1.5.0
+    python3 scripts/sync_marketplace_versions.py --check-pins
 """
 
 from __future__ import annotations
@@ -35,11 +37,10 @@ MARKETPLACE = REPO_ROOT / ".claude-plugin" / "marketplace.json"
 GITHUB_REPO_RE = re.compile(
     r"^https?://github\.com/(?P<owner>[A-Za-z0-9._-]+)/(?P<repo>[A-Za-z0-9._-]+?)(?:\.git)?/?$"
 )
-# Reject release tags that contain whitespace, control chars, or shell/JSON
-# metacharacters. A compromised upstream repo could otherwise inject odd
-# strings into marketplace.json's version field. ~64-char ceiling matches
-# Git's reasonable tag length; longer tags are almost certainly noise.
-_VALID_TAG_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
+# Marketplace versions are stable X.Y.Z releases with v-prefixed Git tags.
+# Strict matching also keeps API paths and the manifest free of odd tag text.
+_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 USER_AGENT = "tracinehq-marketplace-sync/1.0"
 
 
@@ -64,6 +65,31 @@ def _derive_repo(plugin: dict[str, Any]) -> str | None:
     return None
 
 
+def _github_json(url: str, *, token: str | None, missing_ok: bool = False) -> Any:
+    """Read one GitHub REST resource, preserving a missing latest release."""
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": USER_AGENT,
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404 and missing_ok:
+            return None
+        raise SyncError(f"GitHub API error at {url}: HTTP {e.code} {e.reason}") from e
+    except urllib.error.URLError as e:
+        raise SyncError(f"Network error at {url}: {e.reason}") from e
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError as e:
+        raise SyncError(f"Malformed JSON at {url}: {e}") from e
+
+
 def _fetch_latest_release_tag(owner_repo: str, *, token: str | None) -> str | None:
     """Return the latest release tag for ``owner_repo`` (e.g. ``"v1.4.1"``), or None.
 
@@ -73,42 +99,59 @@ def _fetch_latest_release_tag(owner_repo: str, *, token: str | None) -> str | No
     so a misconfigured run fails loudly rather than silently no-op.
     """
     url = f"https://api.github.com/repos/{owner_repo}/releases/latest"
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "User-Agent": USER_AGENT,
-        "X-GitHub-Api-Version": "2022-11-28",
-    }
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, headers=headers)  # noqa: S310 -- https URL fixed at module load
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 -- see above
-            body = resp.read()
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return None
-        msg = f"GitHub API error for {owner_repo}: HTTP {e.code} {e.reason}"
-        raise SyncError(msg) from e
-    except urllib.error.URLError as e:
-        msg = f"Network error fetching releases for {owner_repo}: {e.reason}"
-        raise SyncError(msg) from e
-    try:
-        data = json.loads(body)
-    except json.JSONDecodeError as e:
-        msg = f"Malformed JSON from GitHub for {owner_repo}: {e}"
-        raise SyncError(msg) from e
-    tag = data.get("tag_name") if isinstance(data, dict) else None
-    if not isinstance(tag, str) or not _VALID_TAG_RE.match(tag):
+    data = _github_json(url, token=token, missing_ok=True)
+    if data is None:
         return None
+    tag = data.get("tag_name") if isinstance(data, dict) else None
+    if not isinstance(tag, str) or not tag.startswith("v") or not _VERSION_RE.fullmatch(tag[1:]):
+        raise SyncError(f"{owner_repo}: latest release has invalid vX.Y.Z tag: {tag!r}")
     return tag
 
 
-def _normalize_tag(tag: str) -> str:
-    """Strip a leading ``v`` so ``v1.4.1`` and ``1.4.1`` compare equal."""
-    return tag[1:] if tag.startswith("v") else tag
+def _resolve_tag_commit(owner_repo: str, tag: str, *, token: str | None) -> str:
+    """Follow GitHub's tag ref and annotated tag objects to a commit SHA."""
+    if not tag.startswith("v") or not _VERSION_RE.fullmatch(tag[1:]):
+        raise SyncError(f"{owner_repo}: invalid release tag {tag!r}")
+    base = f"https://api.github.com/repos/{owner_repo}/git"
+    try:
+        ref = _github_json(f"{base}/ref/tags/{tag}", token=token)
+    except SyncError as e:
+        raise SyncError(f"{owner_repo}: cannot resolve {tag} to a commit SHA: {e}") from e
+    obj = ref.get("object") if isinstance(ref, dict) else None
+    for _ in range(10):
+        if not isinstance(obj, dict):
+            break
+        sha, kind = obj.get("sha"), obj.get("type")
+        if not isinstance(sha, str) or not _SHA_RE.fullmatch(sha):
+            break
+        if kind == "commit":
+            return sha.lower()
+        if kind != "tag":
+            break
+        try:
+            tag_object = _github_json(f"{base}/tags/{sha}", token=token)
+        except SyncError as e:
+            raise SyncError(f"{owner_repo}: cannot resolve {tag} to a commit SHA: {e}") from e
+        obj = tag_object.get("object") if isinstance(tag_object, dict) else None
+    raise SyncError(f"{owner_repo}: cannot resolve {tag} to a commit SHA")
 
 
-def sync(*, dry_run: bool) -> int:
+def _check_pins(plugins: list[Any]) -> None:
+    for plugin in plugins:
+        if not isinstance(plugin, dict):
+            raise SyncError("marketplace.json: plugin entry must be an object")
+        name, version, source = plugin.get("name"), plugin.get("version"), plugin.get("source")
+        if not isinstance(version, str) or not _VERSION_RE.fullmatch(version):
+            raise SyncError(f"{name}: version must match X.Y.Z")
+        if not isinstance(source, dict) or source.get("ref") != f"v{version}":
+            raise SyncError(f"{name}: source.ref must equal v{version}")
+        sha = source.get("sha")
+        if not isinstance(sha, str) or not _SHA_RE.fullmatch(sha):
+            raise SyncError(f"{name}: source.sha must be a 40-hex commit SHA")
+
+
+def sync(*, dry_run: bool, plugin_name: str | None = None,
+         version: str | None = None, check_pins: bool = False) -> int:
     """Drive the sync. Returns 0 if no drift, 1 if changes written (or would be)."""
     if not MARKETPLACE.exists():
         msg = f"marketplace manifest not found at {MARKETPLACE}"
@@ -119,39 +162,54 @@ def sync(*, dry_run: bool) -> int:
     except json.JSONDecodeError as e:
         msg = f"marketplace.json is not valid JSON: {e}"
         raise SyncError(msg) from e
+    if not isinstance(manifest, dict):
+        raise SyncError("marketplace.json: top level must be an object")
     plugins = manifest.get("plugins")
     if not isinstance(plugins, list):
         msg = "marketplace.json: 'plugins' must be an array"
         raise SyncError(msg)
+    if check_pins:
+        _check_pins(plugins)
+        print("marketplace pins valid")
+        return 0
+    if (plugin_name is None) != (version is None):
+        raise SyncError("--plugin and --version must be given together")
+    if version is not None and not _VERSION_RE.fullmatch(version):
+        raise SyncError(f"invalid version {version!r}: expected X.Y.Z")
+    if plugin_name is not None and sum(p.get("name") == plugin_name for p in plugins if isinstance(p, dict)) != 1:
+        raise SyncError(f"expected one marketplace entry for {plugin_name!r}")
 
     token = os.environ.get("GITHUB_TOKEN") or None
     changed = False
     for plugin in plugins:
         if not isinstance(plugin, dict):
-            continue
+            raise SyncError("marketplace.json: plugin entry must be an object")
         name = plugin.get("name", "<unknown>")
+        if plugin_name is not None and name != plugin_name:
+            continue
         owner_repo = _derive_repo(plugin)
         if owner_repo is None:
-            print(f"skip: {name}: no GitHub URL derivable from source/homepage", file=sys.stderr)
-            continue
-        # Per-plugin network errors degrade to skip so one flaky upstream
-        # doesn't block every other plugin's sync for the day.
-        try:
-            latest = _fetch_latest_release_tag(owner_repo, token=token)
-        except SyncError as e:
-            print(f"skip: {name}: {e}", file=sys.stderr)
-            continue
+            raise SyncError(f"{name}: no GitHub URL derivable from source/homepage")
+        latest = f"v{version}" if version is not None else _fetch_latest_release_tag(owner_repo, token=token)
         if latest is None:
             print(f"skip: {name}: {owner_repo} has no published release yet", file=sys.stderr)
             continue
-        new_version = _normalize_tag(latest)
+        sha = _resolve_tag_commit(owner_repo, latest, token=token)
+        new_version = latest[1:]
         current = plugin.get("version")
-        if current == new_version:
-            print(f"ok:   {name}: already at {current}")
+        source = plugin.get("source")
+        if not isinstance(source, dict):
+            raise SyncError(f"{name}: source must be an object")
+        if current == new_version and source.get("ref") == latest and source.get("sha") == sha:
+            print(f"ok:   {name}: already at {current} ({sha})")
             continue
-        print(f"bump: {name}: {current!r} -> {new_version!r}")
+        print(f"sync: {name}: {current!r} -> {new_version!r} ({latest}, {sha})")
         plugin["version"] = new_version
+        source["ref"] = latest
+        source["sha"] = sha
         changed = True
+
+    _check_pins(plugins)
 
     if not changed:
         print("no drift; marketplace.json unchanged")
@@ -165,7 +223,7 @@ def sync(*, dry_run: bool) -> int:
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
-    print(f"wrote {MARKETPLACE.relative_to(REPO_ROOT)}")
+    print(f"wrote {MARKETPLACE}")
     return 1
 
 
@@ -176,9 +234,13 @@ def main() -> int:
         action="store_true",
         help="Report drift without writing; exit 1 if drift exists.",
     )
+    parser.add_argument("--plugin", help="Sync only this marketplace entry")
+    parser.add_argument("--version", help="Use this dispatched X.Y.Z release version")
+    parser.add_argument("--check-pins", action="store_true", help="Validate pins offline")
     args = parser.parse_args()
     try:
-        return sync(dry_run=args.dry_run)
+        return sync(dry_run=args.dry_run, plugin_name=args.plugin,
+                    version=args.version, check_pins=args.check_pins)
     except SyncError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

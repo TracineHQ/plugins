@@ -1,7 +1,7 @@
 name: Sync marketplace versions
 
 # Reads each plugin's latest GitHub release tag and opens a PR if the
-# version field in .claude-plugin/marketplace.json drifts. Cron-driven
+# version and source pins in .claude-plugin/marketplace.json drift. Cron-driven
 # so a stale display field can never live longer than a day; manual
 # workflow_dispatch supported with a ``--dry-run`` flag for ad-hoc checks.
 
@@ -67,8 +67,7 @@ jobs:
         env:
           # Drop into the GitHub API to fetch each plugin's latest release.
           # GITHUB_TOKEN here is the workflow's ephemeral token; it has read
-          # access to public repos which is all the script needs (read /
-          # releases / latest).
+          # access to public repos for release and Git tag lookups.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eu
@@ -82,8 +81,8 @@ jobs:
           rc=${rc:-0}
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           # rc 0 = no drift, 1 = drift (would write / wrote), 2 = error
-          if [ "$rc" = "2" ]; then
-            exit 2
+          if [ "$rc" -gt 1 ]; then
+            exit "$rc"
           fi
 
       # Bot-opened PRs don't trigger workflow_run (GitHub guard against
@@ -99,10 +98,11 @@ jobs:
         if: steps.sync.outputs.rc == '1' && inputs.dry_run != 'true' && github.event_name != 'pull_request'
         run: |
           set -eu
+          python3 scripts/sync_marketplace_versions.py --check-pins
           npm install -g @anthropic-ai/claude-code
           claude plugin validate ./.claude-plugin/marketplace.json
 
-      - name: Open PR with version bumps
+      - name: Open PR with release pins
         if: |
           steps.sync.outputs.rc == '1'
           && inputs.dry_run != 'true'
@@ -112,7 +112,7 @@ jobs:
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           set -eu
-          title="chore: sync marketplace.json versions to latest releases"
+          title="chore: sync marketplace.json pins to latest releases"
 
           # Skip if an open sync PR already exists -- humans can merge that
           # one and the next cron will reconcile any remaining drift.
