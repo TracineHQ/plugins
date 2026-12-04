@@ -1,5 +1,6 @@
 """Offline tests for release lookup, tag peeling, and atomic manifest edits."""
 
+import http.client
 import json
 import sys
 import tempfile
@@ -97,6 +98,30 @@ class SyncTests(unittest.TestCase):
             syncer, "sync", side_effect=syncer.SyncError("cannot resolve v2.0.0 to a commit SHA")
         ):
             self.assertEqual(syncer.main(), 2)
+
+    def test_dropped_connection_while_reading_is_a_sync_error(self):
+        # Exit 1 means "manifest changed" to the workflows, so a crash must not exit 1.
+        for exc in (TimeoutError("read timed out"), http.client.RemoteDisconnected("closed")):
+            with patch.object(syncer.urllib.request, "urlopen", side_effect=exc):
+                with self.assertRaisesRegex(syncer.SyncError, "Network error"):
+                    syncer._github_json("https://api.github.com/x", token=None)
+
+    def test_dispatch_refuses_to_move_a_pin_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "marketplace.json"
+            original = json.dumps({"plugins": [plugin("guard", "1.5.0")]}) + "\n"
+            path.write_text(original)
+            with patch.object(syncer, "MARKETPLACE", path), patch.object(syncer, "_github_json") as get:
+                with self.assertRaisesRegex(syncer.SyncError, "back from 1.5.0 to 1.4.1"):
+                    syncer.sync(dry_run=False, plugin_name="guard", version="1.4.1")
+            get.assert_not_called()
+            self.assertEqual(path.read_text(), original)
+
+    def test_offline_pin_check_rejects_uppercase_sha(self):
+        entry = plugin("guard")
+        entry["source"]["sha"] = "A" * 40
+        with self.assertRaisesRegex(syncer.SyncError, "40-hex"):
+            syncer._check_pins([entry])
 
 
 if __name__ == "__main__":

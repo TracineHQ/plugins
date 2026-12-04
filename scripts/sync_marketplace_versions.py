@@ -23,6 +23,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -40,7 +41,8 @@ GITHUB_REPO_RE = re.compile(
 # Marketplace versions are stable X.Y.Z releases with v-prefixed Git tags.
 # Strict matching also keeps API paths and the manifest free of odd tag text.
 _VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
-_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+# Claude Code accepts only a lowercase 40-hex commit SHA.
+_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 USER_AGENT = "tracinehq-marketplace-sync/1.0"
 
 
@@ -84,6 +86,10 @@ def _github_json(url: str, *, token: str | None, missing_ok: bool = False) -> An
         raise SyncError(f"GitHub API error at {url}: HTTP {e.code} {e.reason}") from e
     except urllib.error.URLError as e:
         raise SyncError(f"Network error at {url}: {e.reason}") from e
+    except (OSError, http.client.HTTPException) as e:
+        # A timeout or dropped connection while reading the response. Without
+        # this it exits 1, which the workflows read as "manifest changed".
+        raise SyncError(f"Network error at {url}: {type(e).__name__}: {e}") from e
     try:
         return json.loads(body)
     except json.JSONDecodeError as e:
@@ -190,13 +196,18 @@ def sync(*, dry_run: bool, plugin_name: str | None = None,
         owner_repo = _derive_repo(plugin)
         if owner_repo is None:
             raise SyncError(f"{name}: no GitHub URL derivable from source/homepage")
+        current = plugin.get("version")
+        if version is not None and isinstance(current, str) and _VERSION_RE.fullmatch(current):
+            # The pin decides what users install, so a dispatch for an older tag
+            # (a backport, a replayed event) would downgrade everyone.
+            if tuple(map(int, version.split("."))) < tuple(map(int, current.split("."))):
+                raise SyncError(f"{name}: refusing to move the pin back from {current} to {version}")
         latest = f"v{version}" if version is not None else _fetch_latest_release_tag(owner_repo, token=token)
         if latest is None:
             print(f"skip: {name}: {owner_repo} has no published release yet", file=sys.stderr)
             continue
         sha = _resolve_tag_commit(owner_repo, latest, token=token)
         new_version = latest[1:]
-        current = plugin.get("version")
         source = plugin.get("source")
         if not isinstance(source, dict):
             raise SyncError(f"{name}: source must be an object")

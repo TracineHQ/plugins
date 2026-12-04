@@ -84,7 +84,7 @@ jobs:
         env:
           PLUGIN: ${{ github.event.client_payload.plugin }}
           VERSION: ${{ github.event.client_payload.version }}
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GITHUB_TOKEN: ${{ github.token }}  # read-only tag lookups in public repos, as the cron does
         shell: bash
         run: |
           set -eu

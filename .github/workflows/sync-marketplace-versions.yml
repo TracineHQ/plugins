@@ -90,12 +90,12 @@ jobs:
       # Run the same validator inline before pushing -- a malformed manifest
       # fails the workflow loudly instead of landing on a quiet PR.
       - name: Validate marketplace manifest
-        if: steps.sync.outputs.rc == '1' && inputs.dry_run != 'true' && github.event_name != 'pull_request'
+        if: steps.sync.outputs.rc == '1' && !inputs.dry_run && github.event_name != 'pull_request'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
         with:
           node-version: '20'
       - name: Install Claude Code and validate
-        if: steps.sync.outputs.rc == '1' && inputs.dry_run != 'true' && github.event_name != 'pull_request'
+        if: steps.sync.outputs.rc == '1' && !inputs.dry_run && github.event_name != 'pull_request'
         run: |
           set -eu
           python3 scripts/sync_marketplace_versions.py --check-pins
@@ -105,14 +105,14 @@ jobs:
       - name: Open PR with release pins
         if: |
           steps.sync.outputs.rc == '1'
-          && inputs.dry_run != 'true'
+          && !inputs.dry_run
           && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           set -eu
-          title="chore: sync marketplace.json pins to latest releases"
+          title="chore: sync marketplace.json versions to latest releases"
 
           # Skip if an open sync PR already exists -- humans can merge that
           # one and the next cron will reconcile any remaining drift.
