@@ -5,7 +5,7 @@ name: Sync marketplace on plugin release
 # the plugin's `release.yml` sends a `repository_dispatch` event of type
 # `plugin-released` with `{plugin, version}` in the client_payload.
 #
-# Opens a PR bumping that plugin's `version` field in marketplace.json and
+# Opens a PR moving that plugin's version, release ref, and commit SHA and
 # enables auto-merge so the marketplace catches up within minutes rather
 # than waiting up to 24h for the daily cron sync. The cron stays in place
 # as a safety net for any dispatch that gets dropped.
@@ -79,72 +79,23 @@ jobs:
           token: ${{ steps.app-token.outputs.token || github.token }}
           persist-credentials: true
 
-      - name: Bump plugin version in marketplace.json
+      - name: Sync plugin version and release pin
         id: bump
         env:
           PLUGIN: ${{ github.event.client_payload.plugin }}
           VERSION: ${{ github.event.client_payload.version }}
+          GITHUB_TOKEN: ${{ github.token }}  # read-only tag lookups in public repos, as the cron does
         shell: bash
         run: |
           set -eu
-          python3 - <<'PY'
-          """In-place bump of a single plugin entry's version field.
-
-          The marketplace.json layout is:
-            "plugins": [
-              { "name": "guard", "version": "1.4.1", ... },
-              { "name": "convo", "version": "2.0.0", ... }
-            ]
-
-          We locate the named plugin's block and rewrite the immediately-
-          following "version": "..." field. This mirrors the regex shape
-          used by `cut-release-reusable.yml` -- whitespace-tolerant,
-          quote-anchored, exactly-one-match invariant per plugin.
-          """
-          from __future__ import annotations
-
-          import os
-          import re
-          import sys
-          from pathlib import Path
-
-          plugin = os.environ["PLUGIN"]
-          version = os.environ["VERSION"]
-          path = Path(".claude-plugin/marketplace.json")
-          text = path.read_text(encoding="utf-8")
-
-          # Match: "name": "<plugin>", ... "version": "X.Y.Z"
-          # The DOTALL is needed because there can be other fields between
-          # name and version (description, author, ...). Bound the search
-          # with the first subsequent "version" field so we don't accidentally
-          # cross into the next plugin entry.
-          pattern = re.compile(
-              rf'("name"\s*:\s*"{re.escape(plugin)}"\s*,'
-              r'(?:[^{}]*?))'
-              r'("version"\s*:\s*)"[^"]+"',
-              re.DOTALL,
-          )
-          matches = pattern.findall(text)
-          if len(matches) != 1:
-              print(
-                  f"ERROR: expected 1 plugin entry for '{plugin}', "
-                  f"found {len(matches)}",
-                  file=sys.stderr,
-              )
-              sys.exit(1)
-
-          new_text = pattern.sub(rf'\g<1>\g<2>"{version}"', text, count=1)
-          if new_text == text:
-              print(f"noop: {plugin} already at {version}")
-              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-                  fh.write("changed=false\n")
-              sys.exit(0)
-
-          path.write_text(new_text, encoding="utf-8")
-          print(f"bumped: {plugin} -> {version}")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write("changed=true\n")
-          PY
+          python3 scripts/sync_marketplace_versions.py --plugin "$PLUGIN" --version "$VERSION" || rc=$?
+          rc=${rc:-0}
+          if [ "$rc" -gt 1 ]; then exit "$rc"; fi
+          if [ "$rc" = "1" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Open auto-merge PR
         if: steps.bump.outputs.changed == 'true'

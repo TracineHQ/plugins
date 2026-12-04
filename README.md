@@ -15,6 +15,8 @@ Inside Claude Code:
 
 The first command registers the `tracine` marketplace. The rest install individual plugins from it. Run `/plugin marketplace update tracine` to pull newer plugin versions later.
 
+Each marketplace entry is pinned to its release tag and commit. The scheduled and release sync tools move these pins when a new release is available.
+
 ## Plugins
 
 ### guard
