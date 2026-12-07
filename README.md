@@ -36,7 +36,7 @@ Source: [TracineHQ/eval-kit](https://github.com/TracineHQ/eval-kit) · Apache-2.
 
 ## Verification
 
-Every push to this repo runs an install check on fresh `ubuntu-latest` and `macos-latest` GitHub runners. It installs Claude Code from npm, runs the install commands above, and asserts each plugin reports `Status: ✔ enabled`. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+Every pull request and every push to main runs an install check on a fresh `ubuntu-latest` runner, and every push to main also runs it on `macos-latest`. It installs Claude Code from npm, runs the install commands above, and asserts each plugin reports `Status: ✔ enabled`. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and [`.github/workflows/macos.yml`](.github/workflows/macos.yml).
 
 ## License
 
