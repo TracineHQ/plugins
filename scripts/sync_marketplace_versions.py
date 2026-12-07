@@ -156,8 +156,13 @@ def _check_pins(plugins: list[Any]) -> None:
             raise SyncError(f"{name}: source.sha must be a 40-hex commit SHA")
 
 
-def sync(*, dry_run: bool, plugin_name: str | None = None,
-         version: str | None = None, check_pins: bool = False) -> int:
+def sync(
+    *,
+    dry_run: bool,
+    plugin_name: str | None = None,
+    version: str | None = None,
+    check_pins: bool = False,
+) -> int:
     """Drive the sync. Returns 0 if no drift, 1 if changes written (or would be)."""
     if not MARKETPLACE.exists():
         msg = f"marketplace manifest not found at {MARKETPLACE}"
@@ -182,7 +187,10 @@ def sync(*, dry_run: bool, plugin_name: str | None = None,
         raise SyncError("--plugin and --version must be given together")
     if version is not None and not _VERSION_RE.fullmatch(version):
         raise SyncError(f"invalid version {version!r}: expected X.Y.Z")
-    if plugin_name is not None and sum(p.get("name") == plugin_name for p in plugins if isinstance(p, dict)) != 1:
+    if (
+        plugin_name is not None
+        and sum(p.get("name") == plugin_name for p in plugins if isinstance(p, dict)) != 1
+    ):
         raise SyncError(f"expected one marketplace entry for {plugin_name!r}")
 
     token = os.environ.get("GITHUB_TOKEN") or None
@@ -197,12 +205,20 @@ def sync(*, dry_run: bool, plugin_name: str | None = None,
         if owner_repo is None:
             raise SyncError(f"{name}: no GitHub URL derivable from source/homepage")
         current = plugin.get("version")
-        if version is not None and isinstance(current, str) and _VERSION_RE.fullmatch(current):
-            # The pin decides what users install, so a dispatch for an older tag
-            # (a backport, a replayed event) would downgrade everyone.
-            if tuple(map(int, version.split("."))) < tuple(map(int, current.split("."))):
-                raise SyncError(f"{name}: refusing to move the pin back from {current} to {version}")
-        latest = f"v{version}" if version is not None else _fetch_latest_release_tag(owner_repo, token=token)
+        # The pin decides what users install, so a dispatch for an older tag
+        # (a backport, a replayed event) would downgrade everyone.
+        if (
+            version is not None
+            and isinstance(current, str)
+            and _VERSION_RE.fullmatch(current)
+            and tuple(map(int, version.split("."))) < tuple(map(int, current.split(".")))
+        ):
+            raise SyncError(f"{name}: refusing to move the pin back from {current} to {version}")
+        latest = (
+            f"v{version}"
+            if version is not None
+            else _fetch_latest_release_tag(owner_repo, token=token)
+        )
         if latest is None:
             print(f"skip: {name}: {owner_repo} has no published release yet", file=sys.stderr)
             continue
@@ -250,8 +266,12 @@ def main() -> int:
     parser.add_argument("--check-pins", action="store_true", help="Validate pins offline")
     args = parser.parse_args()
     try:
-        return sync(dry_run=args.dry_run, plugin_name=args.plugin,
-                    version=args.version, check_pins=args.check_pins)
+        return sync(
+            dry_run=args.dry_run,
+            plugin_name=args.plugin,
+            version=args.version,
+            check_pins=args.check_pins,
+        )
     except SyncError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
