@@ -53,10 +53,12 @@ jobs:
           set -eu
           python3 scripts/sync_marketplace_versions.py --dry-run || rc=$?
           rc=${rc:-0}
-          # rc 0 = no drift, 1 = drift (would write), 2 = error
-          if [ "$rc" -gt 1 ]; then
-            exit "$rc"
-          fi
+          # rc 0 = no drift, 3 = drift (would write), anything else = error.
+          # Python exits 1 on a crash, so 1 is an error here too.
+          case "$rc" in
+            0|3) ;;
+            *) exit "$rc" ;;
+          esac
 
   # Cron and a plain dispatch write the sync branch and PR.
   sync:
@@ -102,11 +104,14 @@ jobs:
           # Dry runs go to the check job, so this job always does a full sync.
           python3 scripts/sync_marketplace_versions.py || rc=$?
           rc=${rc:-0}
-          echo "rc=$rc" >> "$GITHUB_OUTPUT"
-          # rc 0 = no drift, 1 = drift (wrote), 2 = error
-          if [ "$rc" -gt 1 ]; then
-            exit "$rc"
-          fi
+          # Script rc 0 = no drift, 3 = drift written, anything else = error.
+          # Python exits 1 on a crash, so 1 is an error here too. This step's
+          # rc output keeps its meaning for the steps below: 1 = drift written.
+          case "$rc" in
+            0) echo "rc=0" >> "$GITHUB_OUTPUT" ;;
+            3) echo "rc=1" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$rc" ;;
+          esac
 
       # Bot-opened PRs don't trigger workflow_run (GitHub guard against
       # recursion), so the marketplace validator never sees the bot's diff.
