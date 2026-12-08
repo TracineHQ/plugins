@@ -42,9 +42,10 @@ jobs:
   cut:
     name: Cut ${{ inputs.version }} in ${{ inputs.target_repo }}
     runs-on: ubuntu-latest
+    # The checkout, push and release PR use the App token, so github.token
+    # needs no write scope.
     permissions:
-      contents: write
-      pull-requests: write
+      pull-requests: read  # gh pr list of the PRs merged since the last tag
     steps:
       - name: Validate inputs
         env:

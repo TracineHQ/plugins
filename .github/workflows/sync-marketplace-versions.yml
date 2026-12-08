@@ -32,12 +32,40 @@ permissions:
   contents: read
 
 jobs:
-  sync:
-    name: Sync marketplace versions
+  # Pull requests and dry-run dispatches only report drift, so they run here
+  # with a read-only token and no git credentials left on disk.
+  check:
+    name: Check marketplace drift
+    if: github.event_name == 'pull_request' || inputs.dry_run
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run sync script (dry run)
+        env:
+          # Read-only release and Git tag lookups in public repos.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          python3 scripts/sync_marketplace_versions.py --dry-run || rc=$?
+          rc=${rc:-0}
+          # rc 0 = no drift, 1 = drift (would write), 2 = error
+          if [ "$rc" -gt 1 ]; then
+            exit "$rc"
+          fi
+
+  # Cron and a plain dispatch write the sync branch and PR.
+  sync:
+    name: Sync marketplace versions
+    if: github.event_name != 'pull_request' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # push the sync branch
+      pull-requests: write  # open the sync PR and enable auto-merge
     steps:
       # Open the eventual drift PR as the dispatcher App, not GITHUB_TOKEN: a
       # GITHUB_TOKEN-authored PR doesn't trigger ci.yml (anti-recursion), so
@@ -71,16 +99,11 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eu
-          # Dry-run on PRs (no write) and when the dispatch input asks for it;
-          # full sync on cron + bare workflow_dispatch.
-          if [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ inputs.dry_run }}" = "true" ]; then
-            python3 scripts/sync_marketplace_versions.py --dry-run || rc=$?
-          else
-            python3 scripts/sync_marketplace_versions.py || rc=$?
-          fi
+          # Dry runs go to the check job, so this job always does a full sync.
+          python3 scripts/sync_marketplace_versions.py || rc=$?
           rc=${rc:-0}
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
-          # rc 0 = no drift, 1 = drift (would write / wrote), 2 = error
+          # rc 0 = no drift, 1 = drift (wrote), 2 = error
           if [ "$rc" -gt 1 ]; then
             exit "$rc"
           fi
