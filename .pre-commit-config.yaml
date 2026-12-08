@@ -5,7 +5,14 @@ repos:
     rev: v1.5.0
     hooks:
       - id: detect-secrets
+        args: ["--baseline", ".secrets.baseline"]
+        exclude: '^\.claude-plugin/marketplace\.json$'
+      # marketplace.json pins each plugin to a 40-hex commit SHA, which reads
+      # as a high-entropy string. Skip those lines in that file only.
+      - id: detect-secrets
+        name: Detect secrets (marketplace pins)
         args: ["--baseline", ".secrets.baseline", "--exclude-lines", '^\s*"sha": "[0-9a-f]{40}",?$']
+        files: '^\.claude-plugin/marketplace\.json$'
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
