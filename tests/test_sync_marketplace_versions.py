@@ -363,7 +363,7 @@ class ManifestSafetyTests(unittest.TestCase):
     def test_latest_release_tag_with_leading_zeros_is_refused(self):
         with (
             patch.object(syncer, "_github_json", return_value={"tag_name": "v1.5.00"}),
-            self.assertRaisesRegex(syncer.SyncError, "invalid vX.Y.Z tag"),
+            self.assertRaisesRegex(syncer.SyncError, "is not vX.Y.Z with no leading zeros"),
         ):
             syncer._fetch_latest_release_tag("TracineHQ/guard", token=None)
 

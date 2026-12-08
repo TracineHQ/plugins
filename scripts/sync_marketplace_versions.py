@@ -275,14 +275,14 @@ def _fetch_latest_release_tag(owner_repo: str, *, token: str | None) -> str | No
         return None
     tag = data.get("tag_name") if isinstance(data, dict) else None
     if not isinstance(tag, str) or not tag.startswith("v") or not _VERSION_RE.fullmatch(tag[1:]):
-        raise SyncError(f"{owner_repo}: latest release has invalid vX.Y.Z tag: {tag!r}")
+        raise SyncError(f"{owner_repo}: latest release tag {tag!r} is not v{_VERSION_RULE}")
     return tag
 
 
 def _resolve_tag_commit(owner_repo: str, tag: str, *, token: str | None) -> str:
     """Follow GitHub's tag ref and annotated tag objects to a commit SHA."""
     if not tag.startswith("v") or not _VERSION_RE.fullmatch(tag[1:]):
-        raise SyncError(f"{owner_repo}: invalid release tag {tag!r}")
+        raise SyncError(f"{owner_repo}: release tag {tag!r} is not v{_VERSION_RULE}")
     base = f"https://api.github.com/repos/{owner_repo}/git"
     try:
         ref = _github_json(f"{base}/ref/tags/{tag}", token=token)
@@ -360,7 +360,7 @@ def sync(
         if version is not None:
             if not isinstance(current, str) or not _VERSION_RE.fullmatch(current):
                 raise SyncError(
-                    f"{name}: current version {current!r} is not X.Y.Z, "
+                    f"{name}: current version {current!r} is not {_VERSION_RULE}, "
                     "so the downgrade check cannot run"
                 )
             if _version_key(version) < _version_key(current):
