@@ -23,9 +23,12 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version: latest-known
+          require-checksums: true
           enable-cache: false
       - name: Run pre-commit
         # ci.yml's validate job runs claude-plugin-validate with the CLI.
-        run: uvx pre-commit@4.7.0 run --all-files --show-diff-on-failure
+        run: uvx --from pre-commit==4.7.0 pre-commit run --all-files --show-diff-on-failure
         env:
           SKIP: claude-plugin-validate
+          UV_EXCLUDE_NEWER: 7 days
