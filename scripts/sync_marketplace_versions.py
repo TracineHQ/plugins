@@ -65,6 +65,11 @@ _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 # https://code.claude.com/docs/en/plugins/marketplace-reference#top-level-fields
 # https://code.claude.com/docs/en/plugins/marketplace-reference#plugin-entries
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# The manifest is about four levels deep. How deep json.loads can go depends
+# on the Python build, and the indented write grows with the square of the
+# depth, so cap it here instead.
+_MAX_DEPTH = 32
+_VERSION_RULE = "X.Y.Z with no leading zeros and at most nine digits per part"
 USER_AGENT = "tracinehq-marketplace-sync/1.0"
 
 
@@ -73,7 +78,10 @@ class SyncError(RuntimeError):
 
 
 def _source_repo(plugin: dict[str, Any]) -> str:
-    """Return ``owner/repo`` from the entry's source.url, or raise SyncError."""
+    """Return ``owner/repo`` from the entry's source.url, or raise SyncError.
+
+    A ``homepage``, when set, must name the same repository (case-insensitive).
+    """
     name = plugin.get("name")
     source = plugin.get("source")
     if not isinstance(source, dict) or source.get("source") != "url":
@@ -82,7 +90,17 @@ def _source_repo(plugin: dict[str, Any]) -> str:
     m = _SOURCE_URL_RE.fullmatch(url) if isinstance(url, str) else None
     if m is None or m.group("repo") in {".", ".."}:
         raise SyncError(f"{name}: source.url must be https://github.com/OWNER/REPO, got {url!r}")
-    return f"{m.group('owner')}/{m.group('repo')}"
+    owner_repo = f"{m.group('owner')}/{m.group('repo')}"
+    # A homepage that names another repository would hide which one installs.
+    if "homepage" in plugin:
+        homepage = plugin["homepage"]
+        h = _SOURCE_URL_RE.fullmatch(homepage) if isinstance(homepage, str) else None
+        if h is None or f"{h.group('owner')}/{h.group('repo')}".lower() != owner_repo.lower():
+            raise SyncError(
+                f"{name}: homepage must be https://github.com/{owner_repo}, "
+                f"the repository source.url installs, got {homepage!r}"
+            )
+    return owner_repo
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -104,6 +122,22 @@ def _finite_float(text: str) -> float:
     if not math.isfinite(value):
         raise SyncError(f"marketplace.json: number {text[:40]} is out of range")
     return value
+
+
+def _check_depth(manifest: Any) -> None:
+    """Raise SyncError when arrays and objects nest deeper than _MAX_DEPTH."""
+    stack: list[tuple[Any, int]] = [(manifest, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if isinstance(node, dict):
+            children: Any = node.values()
+        elif isinstance(node, list):
+            children = node
+        else:
+            continue
+        if depth > _MAX_DEPTH:
+            raise SyncError(f"marketplace.json is nested deeper than {_MAX_DEPTH} levels")
+        stack.extend((child, depth + 1) for child in children)
 
 
 def _encode_manifest(manifest: Any) -> bytes:
@@ -132,6 +166,7 @@ def _load_manifest() -> Any:
         )
     except (ValueError, RecursionError) as e:
         raise SyncError(f"marketplace.json is not valid JSON: {e}") from e
+    _check_depth(manifest)
     # A lone surrogate escape parses but cannot be encoded, so a later write
     # would fail. Refuse it here, where --check-pins sees it too.
     _encode_manifest(manifest)
@@ -139,15 +174,18 @@ def _load_manifest() -> Any:
 
 
 def _validate_manifest(manifest: Any) -> list[dict[str, Any]]:
-    """Refuse a manifest Claude Code would reject or this script cannot sync.
+    """Refuse a manifest that breaks the schema rules below or that this script cannot sync.
 
-    Follows the marketplace reference (read 2026-12-07):
+    Follows the marketplace reference (read 2026-12-08):
     https://code.claude.com/docs/en/plugins/marketplace-reference
     ``name``, ``owner`` and ``plugins`` are required, ``owner.name`` is
     required, and each entry needs a valid, unique ``name`` and a ``source``.
-    Two rules are this catalog's own: Claude Code only warns on an empty
-    plugin list, and it accepts other source types, but the sync needs a
-    ``url`` source on https://github.com to resolve pins.
+    Reserved marketplace names are left to ``claude plugin validate``: that
+    list is long, partly pattern-based and grows between Claude Code releases.
+    Three rules are this catalog's own. Claude Code only warns on an empty
+    plugin list. It accepts other source types, but the sync needs a ``url``
+    source on https://github.com to resolve pins. A ``homepage``, when set,
+    must name that same repository.
     """
     if not isinstance(manifest, dict):
         raise SyncError("marketplace.json: top level must be an object")
@@ -275,7 +313,7 @@ def _check_pins(plugins: list[Any]) -> None:
             raise SyncError("marketplace.json: plugin entry must be an object")
         name, version, source = plugin.get("name"), plugin.get("version"), plugin.get("source")
         if not isinstance(version, str) or not _VERSION_RE.fullmatch(version):
-            raise SyncError(f"{name}: version must be X.Y.Z without leading zeros")
+            raise SyncError(f"{name}: version must be {_VERSION_RULE}")
         if not isinstance(source, dict) or source.get("ref") != f"v{version}":
             raise SyncError(f"{name}: source.ref must equal v{version}")
         sha = source.get("sha")
@@ -301,7 +339,7 @@ def sync(
     if (plugin_name is None) != (version is None):
         raise SyncError("--plugin and --version must be given together")
     if version is not None and not _VERSION_RE.fullmatch(version):
-        raise SyncError(f"invalid version {version!r}: expected X.Y.Z without leading zeros")
+        raise SyncError(f"invalid version {version!r}: expected {_VERSION_RULE}")
     if (
         plugin_name is not None
         and sum(p.get("name") == plugin_name for p in plugins if isinstance(p, dict)) != 1

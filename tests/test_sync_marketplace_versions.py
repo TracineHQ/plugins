@@ -264,25 +264,41 @@ class ManifestSafetyTests(unittest.TestCase):
 
     def test_unreadable_manifest_is_a_sync_error(self):
         bad_utf8 = manifest_text(plugin("guard"), metadata='{"d": "__B__"}').encode()
-        cases = {
-            "invalid UTF-8": (bad_utf8.replace(b"__B__", b"\xff\xfe"), "UTF-8"),
-            "deep nesting": (
-                manifest_text(plugin("guard"), metadata="[" * 100000 + "]" * 100000),
-                "not valid JSON",
-            ),
-        }
-        for label, (data, pattern) in cases.items():
-            with self.subTest(label):
-                self.assertEqual(self.assert_refused(data, pattern), [])
+        data = bad_utf8.replace(b"__B__", b"\xff\xfe")
+        self.assertEqual(self.assert_refused(data, "UTF-8"), [])
+
+    def test_parser_recursion_error_is_a_sync_error(self):
+        # Whether json.loads runs out of stack on deep input depends on the
+        # Python build, so fake the failure instead of relying on one.
+        with patch.object(syncer.json, "loads", side_effect=RecursionError("too deep")):
+            urls = self.assert_refused(manifest_text(plugin("guard")), "not valid JSON")
+        self.assertEqual(urls, [])
+
+    def test_deep_nesting_is_refused_before_any_write(self):
+        # Some Python builds parse 100000 levels, and the indented write then
+        # grows with the square of the depth.
+        text = manifest_text(plugin("guard"), metadata="[" * 100 + "]" * 100)
+        for kwargs in ({}, {"plugin_name": "guard", "version": "2.0.0"}, {"check_pins": True}):
+            with self.subTest(**kwargs):
+                self.assertEqual(self.assert_refused(text, "deeper than 32 levels", **kwargs), [])
+
+    def test_nesting_at_the_depth_limit_is_accepted(self):
+        # The top-level object is level 1, so metadata adds 31 more.
+        at_limit = manifest_text(plugin("guard"), metadata="[" * 31 + "]" * 31)
+        self.assertEqual(self.run_sync(at_limit, check_pins=True)[0], syncer.EXIT_UNCHANGED)
+        over = manifest_text(plugin("guard"), metadata="[" * 32 + "]" * 32)
+        self.assert_refused(over, "deeper than 32 levels", check_pins=True)
 
     def test_overlong_dispatched_version_is_refused(self):
-        urls = self.assert_refused(
-            manifest_text(plugin("guard", "1.5.0")),
-            "invalid version",
-            plugin_name="guard",
-            version="1.6." + "9" * 5000,
-        )
-        self.assertEqual(urls, [])
+        for version in ("1.6." + "9" * 5000, "1000000000.0.0"):
+            with self.subTest(version=version[:20]):
+                urls = self.assert_refused(
+                    manifest_text(plugin("guard", "1.5.0")),
+                    "invalid version .*at most nine digits per part",
+                    plugin_name="guard",
+                    version=version,
+                )
+                self.assertEqual(urls, [])
 
     def test_non_finite_numbers_are_refused(self):
         # 1e400 used to be written back as the bare token Infinity, which is not JSON.
@@ -370,15 +386,33 @@ class ManifestSafetyTests(unittest.TestCase):
                     urls = self.assert_refused(manifest_text(entry), "source.url", **kwargs)
                     self.assertEqual(urls, [])
 
-    def test_source_url_not_homepage_names_the_repo_queried(self):
+    def test_source_url_names_the_repo_queried(self):
+        # GitHub names are case-insensitive, and either URL may end in .git.
         entry = plugin("guard")
-        entry["homepage"] = "https://github.com/someone/elsewhere"
+        entry["homepage"] = "https://github.com/tracinehq/GUARD.git"
         entry["source"]["url"] = "https://github.com/TracineHQ/guard"
         outcome, _, _, urls = self.run_sync(manifest_text(entry))
         self.assertEqual(outcome, syncer.EXIT_CHANGED)
         self.assertTrue(urls)
         for url in urls:
             self.assertTrue(url.startswith("https://api.github.com/repos/TracineHQ/guard/"), url)
+
+    def test_homepage_must_name_the_installed_repo(self):
+        # The entry used to show one repository as its homepage while it
+        # installed, and took its pins, from another owner's repository.
+        for homepage in (
+            "https://github.com/TracineHQ/guard",
+            "https://github.com/TracineHQ/guard-docs",
+            "https://tracine.dev/guard",
+            None,
+        ):
+            entry = plugin("guard")
+            entry["source"]["url"] = "https://github.com/someone/guard.git"
+            entry["homepage"] = homepage
+            for kwargs in ({}, {"check_pins": True}, {"plugin_name": "guard", "version": "2.0.0"}):
+                with self.subTest(homepage=homepage, **kwargs):
+                    urls = self.assert_refused(manifest_text(entry), "homepage must be", **kwargs)
+                    self.assertEqual(urls, [])
 
 
 if __name__ == "__main__":

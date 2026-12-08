@@ -49,10 +49,11 @@ jobs:
               exit 1
               ;;
           esac
-          # X.Y.Z without leading zeros, as the sync script requires.
+          # X.Y.Z with no leading zeros and at most nine digits per part, as
+          # the sync script requires.
           semver='^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
           if ! [[ "$VERSION" =~ $semver ]]; then
-            echo "ERROR: version '$VERSION' must be X.Y.Z without leading zeros"
+            echo "ERROR: version '$VERSION' must be X.Y.Z with no leading zeros and at most nine digits per part"
             exit 1
           fi
 
