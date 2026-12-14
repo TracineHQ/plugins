@@ -119,7 +119,7 @@ jobs:
       # fails the workflow loudly instead of landing on a quiet PR.
       - name: Validate marketplace manifest
         if: steps.sync.outputs.rc == '1' && !inputs.dry_run && github.event_name != 'pull_request'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: '24'
       - name: Install Claude Code and validate
