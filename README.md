@@ -20,7 +20,7 @@ Each marketplace entry is pinned to its release tag and commit. The scheduled an
 ## Plugins
 
 ### guard
-Safety hooks for Claude Code. Validates bash commands, protects credentials, enforces git discipline, scopes subagents, and guards protected files. Pure stdlib Python, no third-party dependencies.
+Safety hooks for Claude Code. Validates bash commands, enforces git discipline, scopes subagents, and guards protected files. Pure stdlib Python, no third-party dependencies.
 
 Source: [TracineHQ/guard](https://github.com/TracineHQ/guard) · Apache-2.0
 
