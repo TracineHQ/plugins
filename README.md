@@ -36,7 +36,7 @@ Source: [TracineHQ/eval-kit](https://github.com/TracineHQ/eval-kit) · Apache-2.
 
 ## Verification
 
-Every push to this repo runs an install check on fresh `ubuntu-latest` and `macos-latest` GitHub runners. It installs Claude Code from npm, runs the install commands above, and asserts each plugin reports `Status: ✔ enabled`. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+Pushes to main and pull requests run an install check on fresh `ubuntu-latest` and `macos-latest` GitHub runners. It installs Claude Code from npm, adds the marketplace from the local checkout, installs each plugin, and asserts each one appears in `claude plugin list` with no `failed to load` or `Status: ✘` entries. See [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ## License
 

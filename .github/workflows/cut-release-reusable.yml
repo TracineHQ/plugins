@@ -18,7 +18,7 @@ on:
         required: true
         type: string
       target_repo:
-        description: 'Plugin repo name within TracineHQ org (guard | convo)'
+        description: 'Plugin repo name within TracineHQ org (guard | convo | eval-kit)'
         required: true
         type: string
       dry_run:
@@ -59,9 +59,9 @@ jobs:
             exit 1
           fi
           case "$INPUT_TARGET_REPO" in
-            guard|convo) ;;
+            guard|convo|eval-kit) ;;
             *)
-              echo "ERROR: target_repo '$INPUT_TARGET_REPO' not in whitelist (guard, convo)"
+              echo "ERROR: target_repo '$INPUT_TARGET_REPO' not in whitelist (guard, convo, eval-kit)"
               exit 1
               ;;
           esac
