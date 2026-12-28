@@ -12,7 +12,7 @@
   "plugins": [
     {
       "name": "guard",
-      "version": "1.5.0",
+      "version": "2.0.0",
       "description": "Safety hooks for Claude Code (rm -rf, credential exfil, force-pushes, protected files, subagent scope) with a queryable JSONL decision log.",
       "author": {
         "name": "TracineHQ contributors",
@@ -23,8 +23,8 @@
       "source": {
         "source": "url",
         "url": "https://github.com/TracineHQ/guard.git",
-        "ref": "v1.5.0",
-        "sha": "aa18d9bf1d5f98b65ca30f85c96f78dff6c7480c"
+        "ref": "v2.0.0",
+        "sha": "bf3ec12b8773c11ff3446e9c3c50f0cbb869b450"
       }
     },
     {
