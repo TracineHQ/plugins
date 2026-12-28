@@ -1,7 +1,7 @@
 name: Sync marketplace on plugin release
 
 # Event-driven counterpart to `sync-marketplace-versions.yml` (cron).
-# Fires when a managed plugin (guard, convo) publishes a stable release;
+# Fires when a managed plugin (guard, convo, eval-kit) publishes a stable release;
 # the plugin's `release.yml` sends a `repository_dispatch` event of type
 # `plugin-released` with `{plugin, version}` in the client_payload.
 #
@@ -43,9 +43,9 @@ jobs:
             exit 1
           fi
           case "$PLUGIN" in
-            guard|convo) ;;
+            guard|convo|eval-kit) ;;
             *)
-              echo "ERROR: plugin '$PLUGIN' not in whitelist (guard, convo)"
+              echo "ERROR: plugin '$PLUGIN' not in whitelist (guard, convo, eval-kit)"
               exit 1
               ;;
           esac
