@@ -29,7 +29,7 @@
     },
     {
       "name": "convo",
-      "version": "2.1.1",
+      "version": "2.2.0",
       "description": "SQLite-backed analytics CLI for Claude Code sessions. Indexes session logs, full-text search across transcripts, tool-call analytics, atomic snapshot/restore.",
       "author": {
         "name": "Anthony Ledesma",
@@ -40,8 +40,8 @@
       "source": {
         "source": "url",
         "url": "https://github.com/TracineHQ/convo.git",
-        "ref": "v2.1.1",
-        "sha": "625e0c28095602824a5a446d02f0d2619e57c79d"
+        "ref": "v2.2.0",
+        "sha": "3e1313af5aa4c06eba8330aa350aa5f49b46f999"
       }
     },
     {
