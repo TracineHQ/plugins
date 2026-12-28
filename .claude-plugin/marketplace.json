@@ -46,7 +46,7 @@
     },
     {
       "name": "eval-kit",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "description": "Did the eval get better, or is that noise? A Claude Code skill and CLI that sizes the runs before you test, gates CI on the verdict, and says \"can't tell yet\" when the data can't support a call. Zero-dependency JS and scipy-backed Python, cross-validated in CI. Beta.",
       "author": {
         "name": "Anthony Ledesma",
@@ -57,8 +57,8 @@
       "source": {
         "source": "url",
         "url": "https://github.com/TracineHQ/eval-kit.git",
-        "ref": "v0.3.0",
-        "sha": "e3c46ff84b828ac1077d16f21fcd5bac3ec36491"
+        "ref": "v0.4.0",
+        "sha": "6d15fd6b86f78b2a3ca4d11c65074fc6275d4cc3"
       }
     }
   ]
